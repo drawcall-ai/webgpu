@@ -21,28 +21,18 @@ function directory() {
 
 export function loadNative() {
   const dir = directory();
-  const settings = {
-    LP_NUM_THREADS: '2',
-    // Cold processes cannot benefit from cross-render shader reuse. Disabling the
-    // disk cache also avoids the cached vertex-object corruption seen in Mesa 26.
-    MESA_SHADER_CACHE_DISABLE: 'true',
-  };
-  const previous = new Map(Object.keys(settings).map(key => [key, process.env[key]]));
-  const restore = () => {
-    for (const [key, value] of previous) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  };
-  Object.assign(process.env, settings);
+  // Mesa defaults that the user's environment overrides. The bundled CPU renderer (llvmpipe) renders with two threads.
+  process.env.LP_NUM_THREADS ??= '2';
+  // Cold processes cannot benefit from cross-render shader reuse. Disabling any Mesa driver's disk
+  // cache also avoids the cached vertex-object corruption seen in Mesa 26.
+  process.env.MESA_SHADER_CACHE_DISABLE ??= 'true';
   try {
     const native = require(join(dir, 'dawn.node'));
     if (typeof native.createImageBitmapFromRGBA !== 'function') {
       throw new Error('The native binding lacks ImageBitmap support; use the @drawcall/webgpu native build');
     }
-    return { native, restore };
+    return native;
   } catch (error) {
-    restore();
     if (error.code === 'ERR_DLOPEN_FAILED') {
       throw Object.assign(new Error(`Cannot load @drawcall/webgpu for ${process.platform}-${process.arch} on Node.js ${process.version}: ${error.message}`, { cause: error }), { code: error.code });
     }

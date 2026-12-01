@@ -9,7 +9,7 @@ def patch(root, musl=False):
              "node/binding/GPUQueue.cpp", "node/binding/GPUDevice.cpp", "node/binding/GPU.cpp", "native/vulkan/BackendVk.cpp",
              "common/DynamicLib.cpp", "common/SystemUtils.cpp", "native/vulkan/BackendVk.h",
              "native/vulkan/VulkanInfo.h", "native/vulkan/VulkanInfo.cpp",
-             "platform/WorkerThread.h", "platform/WorkerThread.cpp"]
+             "platform/WorkerThread.h", "platform/WorkerThread.cpp", "native/Limits.cpp"]
     paths = {name: base / name for name in names}
     paths["tools/fetch_dawn_dependencies.py"] = root / "tools/fetch_dawn_dependencies.py"
     sources = {}
@@ -47,6 +47,24 @@ def patch(root, musl=False):
 }""")
         change("platform/WorkerThread.cpp", "        mThread.join();",
                "        DAWN_CHECK(pthread_join(mThread, nullptr) == 0);")
+
+    # Dawn warns on every adapter discovery that it reduces these limits to its dynamic offset
+    # maximum. Adapter limits already report the reduced values, so drop only the warnings; the
+    # std::min clamps after them remain.
+    for kind in ("Uniform", "Storage"):
+        limit = f"maxDynamic{kind}BuffersPerPipelineLayout"
+        maximum = f"kMaxDynamic{kind}BuffersPerPipelineLayout"
+        change("native/Limits.cpp", f"""    if (limits->v1.{limit} >
+        {maximum}) {{
+        dawn::WarningLog() << "{limit} artificially reduced from "
+                           << limits->v1.{limit} << " to "
+                           << {maximum}
+                           << " to fit dynamic offset allocation limit.";
+        limits->v1.{limit} =
+            {maximum};
+    }}
+
+""", "")
 
     # The pinned fetcher hides Git failures and retries a remote that shallow clones never create.
     change("tools/fetch_dawn_dependencies.py",

@@ -4,7 +4,7 @@ function dimension(value) {
 }
 
 // A native canvas keeps its last frame available until resize or reconfiguration.
-export function canvas(width, height, check) {
+export function canvas(width, height) {
   width = dimension(width);
   height = dimension(height);
   let configuration, texture, device, lost;
@@ -14,7 +14,6 @@ export function canvas(width, height, check) {
   const onError = event => errors.push(event.error);
 
   function ready() {
-    check();
     if (closed) throw new Error('Canvas is disposed');
     if (lost) throw new Error(`Device lost: ${lost.reason}: ${lost.message}`);
     if (errors.length) throw new AggregateError(errors, 'WebGPU rendering failed');
@@ -35,7 +34,15 @@ export function canvas(width, height, check) {
     removeEventListener: events.removeEventListener.bind(events),
     dispatchEvent: events.dispatchEvent.bind(events),
     getContext(type) { ready(); return type === 'webgpu' ? context : null; },
-    /** Returns the current frame as packed, top-row-first straight-alpha RGBA8 bytes. */
+    async dispose() {
+      if (closed) return;
+      closed = true;
+      reset();
+      configuration = undefined;
+      device?.removeEventListener('uncapturederror', onError);
+      if (lost && lost.reason !== 'destroyed') errors.push(new Error(`Device lost: ${lost.reason}: ${lost.message}`));
+      if (errors.length) throw new AggregateError(errors, 'WebGPU rendering failed');
+    },
     async readPixels() {
       ready();
       if (!texture) throw new Error('Render a frame before reading canvas pixels');
@@ -84,23 +91,32 @@ export function canvas(width, height, check) {
     canvas: output,
     configure(value) {
       ready();
-      if (device && value.device !== device) throw new TypeError('A canvas cannot switch WebGPU devices');
-      if (!value.device || typeof value.device.createTexture !== 'function') throw new TypeError('A WebGPU device is required');
-      if ((value.colorSpace ?? 'srgb') !== 'srgb') throw new TypeError('Only sRGB canvas color space is supported');
-      if (!['opaque', 'premultiplied'].includes(value.alphaMode ?? 'opaque')) throw new TypeError('Unsupported canvas alpha mode');
-      if ((value.toneMapping?.mode ?? 'standard') !== 'standard') throw new TypeError('Extended canvas tone mapping is not supported');
-      if (!['rgba8unorm', 'bgra8unorm'].includes(value.format)) throw new TypeError('Unsupported canvas format');
+      // The configuration as getConfiguration reports it, with the defaults filled in.
+      const next = {
+        ...value,
+        usage: value.usage ?? GPUTextureUsage.RENDER_ATTACHMENT,
+        colorSpace: value.colorSpace ?? 'srgb',
+        alphaMode: value.alphaMode ?? 'opaque',
+        toneMapping: { mode: value.toneMapping?.mode ?? 'standard' },
+        viewFormats: [...(value.viewFormats ?? [])],
+      };
+      if (device && next.device !== device) throw new TypeError('A canvas cannot switch WebGPU devices');
+      if (!next.device || typeof next.device.createTexture !== 'function') throw new TypeError('A WebGPU device is required');
+      if (next.colorSpace !== 'srgb') throw new TypeError('Only sRGB canvas color space is supported');
+      if (!['opaque', 'premultiplied'].includes(next.alphaMode)) throw new TypeError('Unsupported canvas alpha mode');
+      if (next.toneMapping.mode !== 'standard') throw new TypeError('Extended canvas tone mapping is not supported');
+      if (!['rgba8unorm', 'bgra8unorm'].includes(next.format)) throw new TypeError('Unsupported canvas format');
       if (!device) {
-        device = value.device;
+        device = next.device;
         device.addEventListener('uncapturederror', onError);
         device.lost.then(info => { if (!closed) lost = info; });
       }
       reset();
-      configuration = { ...value, viewFormats: [...(value.viewFormats ?? [])] };
+      configuration = next;
     },
     getConfiguration() {
       ready();
-      return configuration ? { ...configuration, viewFormats: [...configuration.viewFormats] } : null;
+      return configuration ? { ...configuration, toneMapping: { ...configuration.toneMapping }, viewFormats: [...configuration.viewFormats] } : null;
     },
     getCurrentTexture() {
       ready();
@@ -109,7 +125,7 @@ export function canvas(width, height, check) {
       texture ??= device.createTexture({
         size: [width, height],
         format: configuration.format,
-        usage: (configuration.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC,
+        usage: configuration.usage | GPUTextureUsage.COPY_SRC,
         viewFormats: configuration.viewFormats,
       });
       return texture;
@@ -117,17 +133,5 @@ export function canvas(width, height, check) {
     unconfigure() { ready(); reset(); configuration = undefined; },
   };
 
-  return {
-    output,
-    close() {
-      closed = true;
-      reset();
-      configuration = undefined;
-      if (device) {
-        device.removeEventListener('uncapturederror', onError);
-      }
-      if (lost && lost.reason !== 'destroyed') errors.push(new Error(`Device lost: ${lost.reason}: ${lost.message}`));
-      if (errors.length) throw new AggregateError(errors, 'WebGPU rendering failed');
-    },
-  };
+  return output;
 }

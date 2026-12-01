@@ -1,7 +1,7 @@
-// Node image decoding for the platform boundary. Three's loaders remain untouched.
-import { globals } from './globals.js';
+// Node image sources: Blob decoding, ImageData and 2D canvas uploads, and ImageBitmap readback.
+import { createRequire } from 'node:module';
 
-let sharpPromise;
+const require = createRequire(import.meta.url);
 
 /**
  * Let copyExternalImageToTexture take ImageData and 2D canvases, which Node has only through canvas libraries: their
@@ -45,14 +45,9 @@ export function readImageBitmap(native, bitmap) {
   return { width: bitmap.width, height: bitmap.height, data: new Uint8ClampedArray(data.buffer), colorSpace: 'srgb' };
 }
 
-export function installImages(native) {
-  if (typeof native.createImageBitmapFromRGBA !== 'function') throw new Error('Native ImageBitmap bridge is unavailable');
-  const installed = globals();
-  let decoder, previousCache, closed = false;
-  const ImageBitmap = native.ImageBitmap ?? native.globals?.ImageBitmap;
-  if (!ImageBitmap) throw new Error('Native ImageBitmap constructor is unavailable');
-  async function createImageBitmap(source, options = {}) {
-    if (closed) throw new Error('Image decoder is disposed');
+/** createImageBitmap for Blobs, decoded by sharp into native ImageBitmaps. */
+export function imageBitmapFactory(native) {
+  return async function createImageBitmap(source, options = {}) {
     if (!(source instanceof Blob)) throw new TypeError('This Node image platform currently supports Blob input only');
     if (arguments.length > 2) throw new TypeError('ImageBitmap cropping is not implemented');
     const supported = new Set(['imageOrientation', 'premultiplyAlpha', 'colorSpaceConversion']);
@@ -63,21 +58,13 @@ export function installImages(native) {
     if (!['from-image', 'flipY', 'none'].includes(orientation)) throw new TypeError('Invalid imageOrientation');
     if (!['none', 'premultiply', 'default'].includes(premultiply)) throw new TypeError('Invalid premultiplyAlpha');
     if (!['none', 'default'].includes(conversion)) throw new TypeError('Invalid colorSpaceConversion');
-    sharpPromise ??= import('sharp').then(module => module.default);
-    const sharp = await sharpPromise;
-    if (closed) throw new Error('Image decoder is disposed');
-    if (!decoder) {
-      decoder = sharp;
-      const cache = sharp.cache();
-      previousCache = { memory: cache.memory.max, files: cache.files.max, items: cache.items.max };
-      sharp.cache(false);
-    }
+    // require, unlike import(), retries a failed load and reports its own error each time.
+    const sharp = require('sharp');
     let image = sharp(Buffer.from(await source.arrayBuffer()), { ignoreIcc: conversion === 'none' });
     if (orientation !== 'none') image = image.autoOrient();
     if (orientation === 'flipY') image = image.flip();
     if (conversion === 'default') image = image.toColourspace('srgb');
     const { data, info } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    if (closed) throw new Error('Image decoder is disposed');
     const premultipliedAlpha = premultiply === 'premultiply';
     if (premultipliedAlpha) for (let i = 0; i < data.length; i += 4) {
       data[i] = Math.round(data[i] * data[i + 3] / 255);
@@ -86,17 +73,5 @@ export function installImages(native) {
     }
     // The native object owns a copy; its lifetime is independent of Sharp/JS buffers.
     return native.createImageBitmapFromRGBA(info.width, info.height, data, { premultipliedAlpha, colorSpace: 'srgb' });
-  }
-  try {
-    installed.set('createImageBitmap', createImageBitmap);
-    installed.set('ImageBitmap', ImageBitmap);
-  } catch (error) {
-    installed.restore();
-    throw error;
-  }
-  return () => {
-    closed = true;
-    installed.restore();
-    if (decoder) decoder.cache(previousCache);
   };
 }
