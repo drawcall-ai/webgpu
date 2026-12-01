@@ -18,7 +18,7 @@ assert.ok(Number.isSafeInteger(repetitions) && repetitions > 0, 'Repetitions mus
 const npm = process.env.npm_execpath;
 assert.ok(npm, 'Invoke through npm run test:package so the npm CLI path is available');
 const root = fileURLToPath(new URL('../', import.meta.url));
-const three = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies.three;
+const { three, typescript } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies;
 const env = { ...process.env };
 delete env.DRAWCALL_WEBGPU_NATIVE;
 const directory = mkdtempSync(join(tmpdir(), 'webgpu consumer ü 渲染 '));
@@ -38,7 +38,7 @@ try {
   const consumer = join(directory, 'consumer');
   mkdirSync(consumer);
   writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  run([npm, 'install', '--ignore-scripts', '--save-exact', ...packages, `three@${three}`], consumer);
+  run([npm, 'install', '--ignore-scripts', '--save-exact', ...packages, `three@${three}`, `typescript@${typescript}`], consumer);
   await cp(join(root, 'test'), join(consumer, 'test'), {
     recursive: true,
     filter: source => !['out', '__pycache__'].includes(basename(source)),

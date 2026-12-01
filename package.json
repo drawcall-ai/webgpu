@@ -1,13 +1,19 @@
 {
   "name": "@drawcall/webgpu",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "WebGPU rendering and compute in browsers and Node.js, with or without a GPU",
   "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
-      "node": "./src/index.js",
-      "default": "./src/browser.js"
+      "node": {
+        "types": "./src/index.d.ts",
+        "default": "./src/index.js"
+      },
+      "default": {
+        "types": "./src/browser.d.ts",
+        "default": "./src/browser.js"
+      }
     }
   },
   "files": [
@@ -33,20 +39,22 @@
     "release:trust": "node deps/release.js trust"
   },
   "dependencies": {
+    "@webgpu/types": "^0.1.74",
     "detect-libc": "2.1.2",
     "sharp": "0.35.5"
   },
   "optionalDependencies": {
-    "@drawcall/webgpu-linux-x64": "0.2.1",
-    "@drawcall/webgpu-linux-arm64": "0.2.1",
-    "@drawcall/webgpu-darwin-x64": "0.2.1",
-    "@drawcall/webgpu-darwin-arm64": "0.2.1",
-    "@drawcall/webgpu-win32-x64": "0.2.1",
-    "@drawcall/webgpu-linuxmusl-x64": "0.2.1",
-    "@drawcall/webgpu-linuxmusl-arm64": "0.2.1",
-    "@drawcall/webgpu-win32-arm64": "0.2.1"
+    "@drawcall/webgpu-linux-x64": "0.3.0",
+    "@drawcall/webgpu-linux-arm64": "0.3.0",
+    "@drawcall/webgpu-darwin-x64": "0.3.0",
+    "@drawcall/webgpu-darwin-arm64": "0.3.0",
+    "@drawcall/webgpu-win32-x64": "0.3.0",
+    "@drawcall/webgpu-linuxmusl-x64": "0.3.0",
+    "@drawcall/webgpu-linuxmusl-arm64": "0.3.0",
+    "@drawcall/webgpu-win32-arm64": "0.3.0"
   },
   "devDependencies": {
-    "three": "0.186.1"
+    "three": "0.186.1",
+    "typescript": "5.9.3"
   }
 }

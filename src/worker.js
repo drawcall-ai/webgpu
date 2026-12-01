@@ -1,14 +1,11 @@
-import { Worker as Thread, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { MessageChannel, Worker as Thread, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { resolveObjectURL } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
-const workers = new Set();
-const stopping = new Set();
-
 function errorEvent(error) {
   const event = new Event('error', { cancelable: true });
-  Object.assign(event, { error, message: error.message, filename: '', lineno: 0, colno: 0 });
+  Object.assign(event, { error, message: String(error?.message ?? error), filename: '', lineno: 0, colno: 0 });
   return event;
 }
 
@@ -27,9 +24,12 @@ export class Worker extends EventTarget {
     const blob = location.protocol === 'blob:' ? resolveObjectURL(location.href) : undefined;
     if (location.protocol === 'blob:' && !blob) throw new DOMException('Unknown Blob URL', 'NetworkError');
     if (!['blob:', 'data:', 'file:', 'http:', 'https:'].includes(location.protocol)) throw new TypeError('Unsupported Worker URL protocol');
+    // The thread reports its uncaught errors on their own channel, apart from the script's messages.
+    const { port1: errors, port2 } = new MessageChannel();
     // Classic workers do not inherit Node CLI flags such as --input-type.
-    this.#thread = new Thread(new URL(import.meta.url), { execArgv: [], workerData: { workerHost: true, blob, url: location.href, name } });
-    workers.add(this);
+    this.#thread = new Thread(new URL(import.meta.url), {
+      execArgv: [], workerData: { workerHost: true, blob, url: location.href, name, errors: port2 }, transferList: [port2],
+    });
     for (const type of ['message', 'messageerror', 'error']) {
       this.addEventListener(type, event => {
         if (this['on' + type]?.call(this, event) === true && type === 'error') event.preventDefault();
@@ -37,11 +37,13 @@ export class Worker extends EventTarget {
     }
     this.#thread.on('message', data => this.dispatchEvent(new MessageEvent('message', { data })));
     this.#thread.on('messageerror', error => this.dispatchEvent(new MessageEvent('messageerror', { data: error })));
-    this.#thread.on('error', error => {
-      // An unhandled decoder failure must stop a pending loader, not hang it.
-      if (this.dispatchEvent(errorEvent(error))) throw error;
-    });
-    this.#thread.on('exit', () => workers.delete(this));
+    // As in browsers, an error no listener cancels is logged, not thrown into the caller's process.
+    const report = error => {
+      if (this.dispatchEvent(errorEvent(error))) console.error('Uncaught error in Worker', error);
+    };
+    errors.on('message', report);
+    errors.unref();
+    this.#thread.on('error', report);
   }
   postMessage(message, options = []) {
     if (this.#stopped) return;
@@ -50,31 +52,33 @@ export class Worker extends EventTarget {
   terminate() {
     if (this.#stopped) return;
     this.#stopped = true;
-    const pending = this.#thread.terminate();
-    stopping.add(pending);
-    pending.then(() => stopping.delete(pending), error => { stopping.delete(pending); throw error; });
+    this.#thread.terminate();
   }
 }
 
-export function installWorkers() {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
-  Object.defineProperty(globalThis, 'Worker', { value: Worker, configurable: true, writable: true });
-  return async () => {
+if (!isMainThread && workerData?.workerHost) {
+  const { blob, url, name, errors } = workerData;
+  // As in browsers, an uncaught error reaches the Worker's error listeners and the worker keeps running.
+  // Errors are cloned to the host; a value that cannot be is reported as its string.
+  const report = error => {
     try {
-      for (const worker of workers) worker.terminate();
-      await Promise.all(stopping);
-    } finally {
-      if (previous) Object.defineProperty(globalThis, 'Worker', previous);
-      else delete globalThis.Worker;
+      errors.postMessage(error);
+    } catch {
+      errors.postMessage(String(error));
     }
   };
-}
-
-if (!isMainThread && workerData?.workerHost) {
-  const { blob, url, name } = workerData;
+  // Node 22 emits uncaughtException twice in a row for each error in a worker thread, before any microtask runs.
+  const none = Symbol('none');
+  let current = none;
+  process.on('uncaughtException', error => {
+    if (error === current) return;
+    current = error;
+    queueMicrotask(() => { current = none; });
+    report(error);
+  });
   const events = new EventTarget();
   const scope = {
-    name, location: new URL(url), onmessage: null, onmessageerror: null, onerror: null,
+    name, location: new URL(url), onmessage: null, onmessageerror: null,
     console, performance, crypto, fetch, URL, URLSearchParams, Blob, TextEncoder, TextDecoder,
     Event, EventTarget, MessageEvent, DOMException, WebAssembly, atob, btoa,
     setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
@@ -90,7 +94,11 @@ if (!isMainThread && workerData?.workerHost) {
     if (!response.ok) throw new Error('Worker script HTTP ' + response.status);
     return response.text();
   });
-  runInNewContext(source, scope, { filename: url });
+  try {
+    runInNewContext(source, scope, { filename: url });
+  } catch (error) {
+    report(error);
+  }
   parentPort.on('message', data => {
     const event = new MessageEvent('message', { data });
     scope.onmessage?.call(scope, event);

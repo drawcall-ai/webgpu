@@ -23,6 +23,7 @@ test('compute and multiple canvases share a device without owning its lifetime',
     for (const canvas of [first, second]) {
       const context = canvas.getContext('webgpu');
       context.configure({ device, format: getPreferredCanvasFormat() });
+      assert.equal(context.getConfiguration().alphaMode, 'opaque');
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), clearValue: { r: 1, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
       pass.end();
@@ -48,17 +49,19 @@ test('compute and multiple canvases share a device without owning its lifetime',
   }
 });
 
-test('compute-only process installs no loader host and exits without forced shutdown', async () => {
+test('importing gives a canvas-free process page globals, keeps user Mesa settings, and exits on its own', async () => {
   const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { requestAdapter } from '@drawcall/webgpu';
-    const before = [globalThis.Worker, globalThis.ImageBitmap, globalThis.createImageBitmap];
     const adapter = await requestAdapter();
     const device = await adapter.requestDevice();
     await device.queue.onSubmittedWorkDone();
     device.destroy();
-    assert.deepEqual([globalThis.Worker, globalThis.ImageBitmap, globalThis.createImageBitmap], before);
+    for (const name of ['createImageBitmap', 'ImageBitmap', 'Worker', 'ProgressEvent', 'requestAnimationFrame']) {
+      assert.equal(typeof globalThis[name], 'function', name);
+    }
+    assert.equal(process.env.LP_NUM_THREADS, '3');
     console.log('complete');
-  `], { timeout: 15000 });
+  `], { timeout: 15000, env: { ...process.env, LP_NUM_THREADS: '3' } });
   assert.match(stdout, /complete/);
 });
