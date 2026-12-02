@@ -52,6 +52,18 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org/
+      # npm serves a version to installs minutes after it is published: wait until it serves this one of every package.
+      - name: Wait for the registry to serve the release
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          version="${RELEASE_VERSION#v}"
+          for package in @drawcall/webgpu $(node -p "Object.keys(require('./package.json').optionalDependencies).join(' ')"); do
+            until curl -fsS -H 'Accept: application/vnd.npm.install-v1+json' "https://registry.npmjs.org/${package/\//%2f}" | grep -qF "\"$version\":{"; do
+              if (( SECONDS > 900 )); then echo "npm does not serve $package@$version"; exit 1; fi
+              sleep 15
+            done
+          done
       - name: Install Linux release with automatic native package selection
         if: runner.os == 'Linux'
         env:
