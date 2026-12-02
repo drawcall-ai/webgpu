@@ -108,6 +108,11 @@ def patch(sources, host):
    JIT = builder.create();
 #endif""",
     })
+    # MSVC 14.52 rejects passing the ms_index pointer as the bool parameter (C4024 is an error in Mesa).
+    replace(sources["mesa"] / "src/gallium/auxiliary/gallivm/lp_bld_jit_sample.c", {
+        "lp_build_image_function_type(gallivm, params, params->ms_index);":
+            "lp_build_image_function_type(gallivm, params, params->ms_index != NULL);",
+    })
     if host == "Windows":
         # Mesa's Windows MCJIT uses ELF, which supports the absolute relocations needed by Large.
         replace(sources["llvm"] / "llvm/lib/Target/AArch64/AArch64TargetMachine.cpp", {
